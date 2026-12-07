@@ -1,30 +1,60 @@
-import createGlobe from "cobe";
+import createGlobe, { type Globe, type Marker } from "cobe";
 import { Move, Pause, Play } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { UserCity } from "@/data/insights";
 
-export function WorldGlobe({ cities }: { cities: UserCity[] }) {
+const defaultTilt = 0.23;
+
+export function WorldGlobe({
+  cities,
+  selectedCountry,
+}: {
+  cities: UserCity[];
+  selectedCountry: string | null;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frameRef = useRef<HTMLDivElement>(null);
+  const globeRef = useRef<Globe | null>(null);
   const pointerRef = useRef<number | null>(null);
   const rotationRef = useRef(0);
+  const tiltRef = useRef(defaultTilt);
   const pausedRef = useRef(false);
+  const previousPauseRef = useRef<boolean | null>(null);
   const [paused, setPaused] = useState(false);
   const [available, setAvailable] = useState(true);
 
-  const markers = useMemo(
+  const focusedCity = cities
+    .filter((city) => city.country === selectedCountry)
+    .reduce<UserCity | null>(
+      (largest, city) => !largest || city.active > largest.active ? city : largest,
+      null,
+    );
+  const globeLabel = `Interactive Earth displaying ${cities.length} worldwide user locations`;
+
+  const markers = useMemo<Marker[]>(
     () =>
-      cities.map((city, index) => ({
-        location: [city.lat, city.lng] as [number, number],
-        size: Math.max(0.036, Math.min(0.082, 0.034 + city.active / 46000)),
-        color: (index % 4 === 0
-          ? [0.53, 0.96, 0.78]
-          : index % 5 === 0
-            ? [0.47, 0.68, 1]
-            : [0.72, 0.57, 1]) as [number, number, number],
-      })),
-    [cities],
+      cities.map((city, index) => {
+        const isHighlighted = city.country === selectedCountry;
+        const size = Math.max(0.036, Math.min(0.082, 0.034 + city.active / 46000));
+        let color: Marker["color"] =
+          index % 4 === 0
+            ? [0.53, 0.96, 0.78]
+            : index % 5 === 0
+              ? [0.47, 0.68, 1]
+              : [0.72, 0.57, 1];
+
+        if (selectedCountry) {
+          color = isHighlighted ? [0.53, 0.96, 0.78] : [0.36, 0.34, 0.52];
+        }
+
+        return {
+          location: [city.lat, city.lng],
+          size: isHighlighted ? size * 1.3 : size,
+          color,
+        };
+      }),
+    [cities, selectedCountry],
   );
 
   useEffect(() => {
@@ -32,7 +62,7 @@ export function WorldGlobe({ cities }: { cities: UserCity[] }) {
     const frame = frameRef.current;
     if (!canvas || !frame) return;
 
-    let globe: ReturnType<typeof createGlobe> | undefined;
+    let globe: Globe;
     let animationFrameId = 0;
     let width = frame.offsetWidth;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -43,8 +73,8 @@ export function WorldGlobe({ cities }: { cities: UserCity[] }) {
         devicePixelRatio: dpr,
         width: width * dpr,
         height: width * dpr,
-        phi: 0,
-        theta: 0.23,
+        phi: rotationRef.current,
+        theta: tiltRef.current,
         dark: 1,
         diffuse: 1.35,
         mapSamples: 22000,
@@ -53,11 +83,11 @@ export function WorldGlobe({ cities }: { cities: UserCity[] }) {
         baseColor: [0.15, 0.16, 0.23],
         markerColor: [0.72, 0.57, 1],
         glowColor: [0.11, 0.13, 0.23],
-        markers,
         scale: 1.05,
         offset: [0, 0],
         opacity: 0.94,
       });
+      globeRef.current = globe;
       setAvailable(true);
     } catch {
       setAvailable(false);
@@ -79,9 +109,9 @@ export function WorldGlobe({ cities }: { cities: UserCity[] }) {
         rotationRef.current += 0.0019;
       }
 
-      globe?.update({
+      globe.update({
         phi: rotationRef.current,
-        theta: 0.23,
+        theta: tiltRef.current,
         width: width * dpr,
         height: width * dpr,
       });
@@ -93,14 +123,35 @@ export function WorldGlobe({ cities }: { cities: UserCity[] }) {
     return () => {
       window.cancelAnimationFrame(animationFrameId);
       observer.disconnect();
-      globe?.destroy();
+      globe.destroy();
+      globeRef.current = null;
     };
+  }, []);
+
+  useEffect(() => {
+    if (focusedCity) {
+      previousPauseRef.current ??= pausedRef.current;
+      // COBE's front-facing meridian at zero rotation is 90° west.
+      rotationRef.current = ((-90 - focusedCity.lng) * Math.PI) / 180;
+      tiltRef.current = (focusedCity.lat * Math.PI) / 180;
+      pausedRef.current = true;
+      setPaused(true);
+    } else if (previousPauseRef.current !== null) {
+      tiltRef.current = defaultTilt;
+      pausedRef.current = previousPauseRef.current;
+      previousPauseRef.current = null;
+      setPaused(pausedRef.current);
+    }
+  }, [focusedCity]);
+
+  useEffect(() => {
+    globeRef.current?.update({ markers });
   }, [markers]);
 
   return (
     <div
       className="globe-orbit"
-      aria-label={`Interactive Earth displaying ${cities.length} worldwide user locations`}
+      aria-label={focusedCity ? `${globeLabel}. Highlighting ${focusedCity.country}` : globeLabel}
     >
       <div ref={frameRef} className="globe-frame">
         <canvas
@@ -133,6 +184,12 @@ export function WorldGlobe({ cities }: { cities: UserCity[] }) {
           </div>
         )}
       </div>
+      {focusedCity && (
+        <span className="globe-focus">
+          <span className="live-dot" />
+          {focusedCity.country} highlighted
+        </span>
+      )}
       <div className="globe-controls">
         <span className="drag-hint">
           <Move aria-hidden="true" />
@@ -145,6 +202,9 @@ export function WorldGlobe({ cities }: { cities: UserCity[] }) {
           title={paused ? "Resume rotation" : "Pause rotation"}
           onClick={() => {
             pausedRef.current = !pausedRef.current;
+            if (previousPauseRef.current !== null) {
+              previousPauseRef.current = pausedRef.current;
+            }
             setPaused(pausedRef.current);
           }}
         >

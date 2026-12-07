@@ -14,7 +14,12 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { getGrowthData, type Period, type UserCity } from "@/data/insights";
+import {
+  getGrowthData,
+  periodDays,
+  type Period,
+  type UserCity,
+} from "@/data/insights";
 import { compactNumber } from "@/lib/utils";
 
 const growthConfig = {
@@ -48,9 +53,11 @@ export function AudienceChart({
           onValueChange={(value) => onPeriodChange(value as Period)}
         >
           <TabsList className="period-tabs" aria-label="Chart time period">
-            <TabsTrigger value="7d">7 days</TabsTrigger>
-            <TabsTrigger value="28d">28 days</TabsTrigger>
-            <TabsTrigger value="90d">90 days</TabsTrigger>
+            {Object.entries(periodDays).map(([value, days]) => (
+              <TabsTrigger key={value} value={value}>
+                {days} days
+              </TabsTrigger>
+            ))}
           </TabsList>
         </Tabs>
       </CardHeader>

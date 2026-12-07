@@ -2,6 +2,8 @@ export type Region =
   "Everywhere" | "Americas" | "Europe" | "Asia Pacific" | "Africa";
 export type Period = "7d" | "28d" | "90d";
 
+export const periodDays = { "7d": 7, "28d": 28, "90d": 90 } satisfies Record<Period, number>;
+
 export type UserCity = {
   city: string;
   country: string;
@@ -431,7 +433,7 @@ export function getCountryTotals(selectedCities: UserCity[]) {
 }
 
 export function getGrowthData(period: Period, selectedCities: UserCity[]) {
-  const count = period === "7d" ? 7 : period === "28d" ? 28 : 30;
+  const count = period === "90d" ? 30 : periodDays[period];
   const total = selectedCities.reduce((sum, city) => sum + city.users, 0);
   const end = new Date(2026, 6, 28);
 
@@ -461,6 +463,79 @@ export function getGrowthData(period: Period, selectedCities: UserCity[]) {
       ),
     };
   });
+}
+
+export function getMomentumData(
+  period: Period,
+  selectedCities: UserCity[],
+  selectedCountry: string | null,
+) {
+  const periodLength = periodDays[period] / periodDays["28d"];
+  const countries = regions.flatMap((region) => {
+    const totals = getCountryTotals(
+      selectedCities.filter((city) => city.region === region),
+    );
+    const users = totals.reduce((sum, country) => sum + country.users, 0);
+    const active = totals.reduce((sum, country) => sum + country.active, 0);
+    const activityShare = users > 0 ? active / users : 0;
+
+    return totals.map((country) => {
+      // The demo growth seed is the 28-day baseline. Adjust the current pace
+      // by the country's active-user rate relative to its region's rate.
+      const activityFactor =
+        country.users > 0 && activityShare > 0
+          ? country.active / country.users / activityShare
+          : 1;
+      const baseline = country.growth / 100;
+      const previousFactor = (1 + baseline) ** periodLength;
+      const currentFactor = (1 + baseline * activityFactor) ** periodLength;
+      const periodStart = country.active / currentFactor;
+
+      return {
+        ...country,
+        growth: (currentFactor - 1) * 100,
+        momentum: (currentFactor - previousFactor) * 100,
+        periodStart,
+        previousStart: periodStart / previousFactor,
+      };
+    });
+  });
+
+  const trendCountries = selectedCountry
+    ? countries.filter((country) => country.country === selectedCountry)
+    : countries;
+  const { activeNow, periodStart, previousStart } = trendCountries.reduce(
+    (sums, country) => ({
+      activeNow: sums.activeNow + country.active,
+      periodStart: sums.periodStart + country.periodStart,
+      previousStart: sums.previousStart + country.previousStart,
+    }),
+    { activeNow: 0, periodStart: 0, previousStart: 0 },
+  );
+  const growthData = getGrowthData(period, selectedCities);
+  const first = growthData[0];
+  const last = growthData[growthData.length - 1];
+
+  // Reuse the existing demo trend shape between the estimated activity totals.
+  const activeRange = last.users - first.users;
+  const previousRange = last.previous - first.previous;
+  const trend = growthData.map((point, index) => {
+    const progress = index / (growthData.length - 1);
+    const currentProgress =
+      activeRange > 0 ? (point.users - first.users) / activeRange : progress;
+    const previousProgress =
+      previousRange > 0 ? (point.previous - first.previous) / previousRange : progress;
+
+    return {
+      date: point.date,
+      active: Math.round(periodStart + currentProgress * (activeNow - periodStart)),
+      previous: Math.round(
+        previousStart + previousProgress * (periodStart - previousStart),
+      ),
+    };
+  });
+
+  return { countries, trend };
 }
 
 export const liveData = Array.from({ length: 32 }, (_, index) => ({
